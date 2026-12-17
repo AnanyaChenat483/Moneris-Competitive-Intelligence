@@ -27,14 +27,30 @@ from config import (
 load_dotenv()
 
 
+_CLIENT_TIMEOUT_SECONDS = 120
+_CLIENT_MAX_RETRIES = 4  # SDK retries 429/5xx/connection errors with backoff
+_client_cache: dict[str, anthropic.Anthropic] = {}
+
+
 def get_client() -> anthropic.Anthropic:
-    """Return an Anthropic client configured from the ANTHROPIC_API_KEY env var."""
+    """Return a shared Anthropic client configured from the ANTHROPIC_API_KEY env var.
+
+    The client is reused across calls (one scan makes dozens) and keyed by API
+    key so changing the key at runtime still takes effect.
+    """
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise RuntimeError(
             "ANTHROPIC_API_KEY not set. Copy .env.example to .env and add your key."
         )
-    return anthropic.Anthropic(api_key=api_key)
+    if api_key not in _client_cache:
+        _client_cache.clear()
+        _client_cache[api_key] = anthropic.Anthropic(
+            api_key=api_key,
+            timeout=_CLIENT_TIMEOUT_SECONDS,
+            max_retries=_CLIENT_MAX_RETRIES,
+        )
+    return _client_cache[api_key]
 
 
 def _create(schema: dict, prompt: str, max_tokens: int = 1500) -> dict:

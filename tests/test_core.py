@@ -100,3 +100,26 @@ def test_rows_to_csv_union_columns_and_none():
 def test_rows_to_csv_empty():
     import export_utils
     assert export_utils.rows_to_csv([]) == b"\xef\xbb\xbf"
+
+
+def test_cli_summary_and_exit_code():
+    import run_scan_cli
+    ok = {"competitors_scanned": 8, "website_changes_found": 3, "news_articles_found": 10, "errors": []}
+    assert run_scan_cli.exit_code_for(ok) == 0
+    assert "**3**" in run_scan_cli.build_summary(ok)
+    partial = dict(ok, errors=["Stripe: website scan failed (x)"])
+    assert run_scan_cli.exit_code_for(partial) == 0
+    names = ["A", "B"]
+    total_fail = {"competitors_scanned": 2, "website_changes_found": 0, "news_articles_found": 0,
+                  "errors": [f"{n}: website scan failed (x)" for n in names]}
+    assert run_scan_cli.exit_code_for(total_fail) == 2
+    assert "### Warnings" in run_scan_cli.build_summary(total_fail)
+
+
+def test_client_is_cached_and_configured(monkeypatch):
+    import analyzer
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    analyzer._client_cache.clear()
+    c1 = analyzer.get_client()
+    assert analyzer.get_client() is c1
+    assert c1.max_retries == 4
