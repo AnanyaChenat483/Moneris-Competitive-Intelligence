@@ -3,6 +3,8 @@
 import difflib
 import email.utils
 import hashlib
+import queue
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
 import database
@@ -36,6 +38,8 @@ from scraper import (
     scrape_product_update_page,
 )
 from social_client import SocialFetchError, fetch_linkedin_signal, fetch_youtube_uploads
+
+SCAN_MAX_WORKERS = 4  # competitors scanned concurrently; bounded to stay under API/DB rate limits
 
 FEATURE_VELOCITY_BASELINE = 2.0  # used when no website changes detected this scan
 NEWS_MOMENTUM_BASELINE = 3.0  # used when no news articles are available this scan
@@ -664,6 +668,98 @@ def _build_comparison_context(all_results: dict) -> str:
     return "\n\n".join(sections)
 
 
+def _scan_competitor(competitor: str, prior_scores: dict, report) -> tuple[dict, list[str]]:
+    """Run every scan layer for one competitor and store its threat score.
+
+    Safe to run concurrently for different competitors: each call touches only
+    that competitor's rows. Returns (result_dict, errors).
+    """
+    errors: list[str] = []
+    report(f"=== {competitor} ===")
+
+    try:
+        website_changes = _scan_website(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: website scan failed ({exc})")
+        website_changes = []
+
+    try:
+        product_changes = _scan_product_updates(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: product updates scan failed ({exc})")
+        product_changes = []
+    website_changes = website_changes + product_changes
+
+    try:
+        social_result = _scan_social(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: social scan failed ({exc})")
+        social_result = None
+
+    try:
+        offers_this_scan = _scan_offers(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: offers scan failed ({exc})")
+        offers_this_scan = []
+
+    try:
+        sentiment = _scan_reviews(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: review scan crashed ({exc})")
+        report(f"  [Reviews] Unexpected crash: {exc}")
+        sentiment = {
+            "sentiment": "neutral", "severity_score": 5.0, "themes": [],
+            "top_complaints": [], "top_praise": [],
+            "moneris_opportunity": "Review scan crashed unexpectedly.",
+        }
+
+    try:
+        news = _scan_news(competitor, report)
+    except Exception as exc:
+        errors.append(f"{competitor}: news analysis failed ({exc})")
+        news = []
+
+    threat_score, components = _compute_threat_score(
+        competitor, website_changes, sentiment, news, social_result, offers_this_scan
+    )
+
+    prior = prior_scores.get(competitor)
+    prior_score_value = prior["threat_score"] if prior else None
+
+    signals_summary = _build_signals_summary(
+        competitor, website_changes, sentiment, news, social_result, offers_this_scan
+    )
+
+    try:
+        reason = explain_threat_score_change(competitor, prior_score_value, threat_score, signals_summary)
+    except Exception as exc:
+        errors.append(f"{competitor}: threat score explanation failed ({exc})")
+        reason = "Threat score updated; explanation unavailable due to an analysis error."
+
+    database.insert_threat_score(
+        competitor=competitor,
+        threat_score=threat_score,
+        review_component=components["review_component"],
+        news_component=components["news_component"],
+        feature_velocity_component=components["feature_velocity_component"],
+        smb_relevance_component=components["smb_relevance_component"],
+        social_component=components["social_component"],
+        offers_component=components["offers_component"],
+        reason=reason,
+    )
+
+    report(f"  [Threat Score] {competitor}: {threat_score}/10 - {reason}")
+
+    result = {
+        "website_changes": website_changes,
+        "sentiment": sentiment,
+        "news": news,
+        "threat_score": threat_score,
+    }
+
+    return result, errors
+
+
 def run_scan(progress_callback=None) -> dict:
     """Run the full scan pipeline: website → play reviews → news → AI analysis → storage.
 
@@ -685,88 +781,47 @@ def run_scan(progress_callback=None) -> dict:
     # Capture prior threat scores before this scan overwrites them.
     prior_scores = database.get_latest_threat_scores()
 
-    for competitor in COMPETITORS:
-        report(f"=== {competitor} ===")
+    # Workers must not call progress_callback directly: UI callbacks (e.g.
+    # Streamlit placeholders) are only safe on the calling thread. Workers
+    # enqueue tagged messages and this thread delivers them.
+    messages: queue.Queue = queue.Queue()
 
-        try:
-            website_changes = _scan_website(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: website scan failed ({exc})")
-            website_changes = []
+    def drain():
+        while True:
+            try:
+                report(messages.get_nowait())
+            except queue.Empty:
+                return
 
-        try:
-            product_changes = _scan_product_updates(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: product updates scan failed ({exc})")
-            product_changes = []
-        website_changes = website_changes + product_changes
+    def make_reporter(name: str):
+        def worker_report(message: str):
+            messages.put(message if message.startswith("===") else f"[{name}] {message.lstrip()}")
+        return worker_report
 
-        try:
-            social_result = _scan_social(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: social scan failed ({exc})")
-            social_result = None
-
-        try:
-            offers_this_scan = _scan_offers(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: offers scan failed ({exc})")
-            offers_this_scan = []
-
-        try:
-            sentiment = _scan_reviews(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: review scan crashed ({exc})")
-            report(f"  [Reviews] Unexpected crash: {exc}")
-            sentiment = {
-                "sentiment": "neutral", "severity_score": 5.0, "themes": [],
-                "top_complaints": [], "top_praise": [],
-                "moneris_opportunity": "Review scan crashed unexpectedly.",
-            }
-
-        try:
-            news = _scan_news(competitor, report)
-        except Exception as exc:
-            errors.append(f"{competitor}: news analysis failed ({exc})")
-            news = []
-
-        threat_score, components = _compute_threat_score(
-            competitor, website_changes, sentiment, news, social_result, offers_this_scan
-        )
-
-        prior = prior_scores.get(competitor)
-        prior_score_value = prior["threat_score"] if prior else None
-
-        signals_summary = _build_signals_summary(
-            competitor, website_changes, sentiment, news, social_result, offers_this_scan
-        )
-
-        try:
-            reason = explain_threat_score_change(competitor, prior_score_value, threat_score, signals_summary)
-        except Exception as exc:
-            errors.append(f"{competitor}: threat score explanation failed ({exc})")
-            reason = "Threat score updated; explanation unavailable due to an analysis error."
-
-        database.insert_threat_score(
-            competitor=competitor,
-            threat_score=threat_score,
-            review_component=components["review_component"],
-            news_component=components["news_component"],
-            feature_velocity_component=components["feature_velocity_component"],
-            smb_relevance_component=components["smb_relevance_component"],
-            social_component=components["social_component"],
-            offers_component=components["offers_component"],
-            reason=reason,
-        )
-
-        report(f"  [Threat Score] {competitor}: {threat_score}/10 - {reason}")
-
-        all_results[competitor] = {
-            "website_changes": website_changes,
-            "sentiment": sentiment,
-            "news": news,
-            "threat_score": threat_score,
+    outcomes: dict[str, tuple[dict, list[str]]] = {}
+    with ThreadPoolExecutor(max_workers=SCAN_MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(_scan_competitor, c, prior_scores, make_reporter(c)): c
+            for c in COMPETITORS
         }
+        pending = set(futures)
+        while pending:
+            done, pending = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
+            drain()
+            for fut in done:
+                name = futures[fut]
+                try:
+                    outcomes[name] = fut.result()
+                except Exception as exc:  # a whole-competitor crash must not sink the scan
+                    errors.append(f"{name}: scan crashed ({exc})")
+        drain()
+
+    # Merge in COMPETITORS order so output is deterministic regardless of finish order.
+    for competitor in COMPETITORS:
+        if competitor in outcomes:
+            result, comp_errors = outcomes[competitor]
+            all_results[competitor] = result
+            errors.extend(comp_errors)
 
     report("=== Generating Moneris comparison card ===")
     try:

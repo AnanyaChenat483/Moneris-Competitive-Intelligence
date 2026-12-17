@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import requests
 
+from http_utils import get_with_retry
 from config import (
     COMPETITOR_NEWS_QUERIES,
     HIGH_VALUE_NEWS_SOURCES,
@@ -147,7 +148,7 @@ def fetch_news_for_competitor(competitor: str) -> list[dict]:
 
     headers = {"User-Agent": USER_AGENT}
     try:
-        response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+        response = get_with_retry(url, headers=headers, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
     except requests.RequestException as exc:
         raise NewsError(f"Failed to fetch news for {competitor}: {exc}") from exc

@@ -9,6 +9,7 @@ Credentials are read from environment variables:
 """
 
 import os
+import threading
 from datetime import datetime, timezone
 
 from dotenv import load_dotenv
@@ -17,6 +18,7 @@ from supabase import create_client, Client
 load_dotenv()
 
 _supabase_client: Client = None
+_client_lock = threading.Lock()
 
 # Streamlit Cloud captures stdout — use print(flush=True) so logs appear immediately.
 def _log(msg: str) -> None:
@@ -28,6 +30,14 @@ def _now() -> str:
 
 
 def _client() -> Client:
+    global _supabase_client
+    if _supabase_client is None:
+        with _client_lock:
+            return _create_client_locked()
+    return _supabase_client
+
+
+def _create_client_locked() -> Client:
     global _supabase_client
     if _supabase_client is None:
         url = os.environ.get("SUPABASE_URL", "")

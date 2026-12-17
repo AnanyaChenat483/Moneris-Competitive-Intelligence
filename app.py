@@ -25,6 +25,7 @@ from config import (
     SEGMENTS_AFFECTED,
     TARGET_COMPANY,
 )
+from export_utils import rows_to_csv
 from news_client import dedupe_articles_by_story
 from scanner import run_scan
 
@@ -1052,6 +1053,30 @@ with st.sidebar:
             mime="application/pdf",
             use_container_width=True,
         )
+
+    _CSV_EXPORTS = {
+        "Website changes": database.get_website_changes,
+        "Product insights": database.get_product_intelligence,
+        "Offers & promotions": database.get_offers_intelligence,
+        "News articles": database.get_news_articles,
+    }
+
+    @st.cache_data(ttl=300, show_spinner=False)
+    def _csv_for(dataset: str) -> bytes:
+        return rows_to_csv(_CSV_EXPORTS[dataset](limit=5000))
+
+    with st.expander("Export data (CSV)"):
+        _dataset = st.selectbox("Dataset", list(_CSV_EXPORTS), label_visibility="collapsed")
+        try:
+            st.download_button(
+                label=f"⬇ Download {_dataset}",
+                data=_csv_for(_dataset),
+                file_name=f"moneris_{_dataset.lower().replace(' & ', '_').replace(' ', '_')}_{datetime.now().strftime('%Y%m%d')}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        except Exception as exc:
+            st.caption(f"Export unavailable: {exc}")
 
 
 # ---------------------------------------------------------------------------
