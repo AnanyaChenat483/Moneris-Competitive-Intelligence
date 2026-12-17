@@ -1,6 +1,6 @@
 # Moneris Product & Program Competitive Insights
 
-> An AI-powered competitive intelligence system that tracks, analyzes, and synthesizes signals from six Canadian fintech competitors — automatically, weekly, in one dashboard.
+> An AI-powered competitive intelligence system that tracks, analyzes, and synthesizes signals from eight fintech competitors — automatically, weekly, in one dashboard.
 
 ---
 
@@ -29,7 +29,7 @@ Moneris's martech team had no systematic way to track competitor moves in the Ca
 Scrapes each competitor's changelog, "shipped"/roadmap, newsroom, and blog pages — the richest source of concrete product moves, tracked separately from the marketing pricing/product pages under `page_type = product_updates`. Every detected change is mapped by Claude to the Moneris product area it threatens (Go Terminal/POS, Online/Total Commerce, MCP Server & developer tools, PAYD/Tap to Pay, Data & Insights, Payment Facilitation) or flagged as a product gap (e.g. BNPL, embedded finance, stablecoins) with a threat level and a one-sentence recommended action. Filterable by competitor and Moneris product area, with a dedicated Product Gaps summary.
 
 ### Website Changes
-Scrapes pricing and product pages for all six competitors on every scan. Detects content changes via SHA-256 hashing, diffs the old and new versions, and sends the diff to Claude for classification (pricing / feature / policy / UX) and impact scoring (1–10). Only changes scoring 2/10 or above are stored. Near-duplicates within the same day are automatically deduplicated.
+Scrapes pricing and product pages for all eight competitors on every scan. Detects content changes via SHA-256 hashing, diffs the old and new versions, and sends the diff to Claude for classification (pricing / feature / policy / UX) and impact scoring (1–10). Only changes scoring 2/10 or above are stored. Near-duplicates within the same day are automatically deduplicated.
 
 ### Offers & Promotions
 Tracks pricing and promotions pages for offer-worthy changes — free trials, hardware discounts, fee waivers, cashback, bundles, and rate reductions. Every detected change is classified by Claude into offer type, target segment (SMB / LAKA / New merchants / Existing merchants), aggressiveness, duration (limited-time vs. ongoing), and whether Moneris currently matches the offer (Yes / No / Partial). Filterable by competitor, offer type, and segment, with a Moneris Gap Summary highlighting offers Moneris isn't matching.
@@ -68,7 +68,7 @@ Tracks threat scores over time per competitor with a fully dark-themed Altair li
 
 ## How the Threat Score Works
 
-Each competitor receives a composite threat score on a 1–10 scale, computed as a weighted average of four signals captured on every scan:
+Each competitor receives a composite threat score on a 1–10 scale, computed as a weighted average of six signals captured on every scan:
 
 ```
 Threat Score =
@@ -80,10 +80,14 @@ Threat Score =
 
 | Component | Weight | What it measures |
 |---|---|---|
-| **App Review Sentiment** | 30% | Severity of customer dissatisfaction in Google Play reviews (higher = more unhappy customers = more Moneris opportunity) |
-| **News Momentum** | 25% | Average Moneris-relevance score across news articles fetched this scan |
-| **Feature Velocity** | 20% | Average customer impact score of detected website changes |
-| **SMB Relevance** | 25% | Static rating of how directly each competitor targets Moneris's SMB core market |
+| **App Review Sentiment** | 20% | Severity of customer dissatisfaction in Google Play reviews (higher = more unhappy customers = more Moneris opportunity) |
+| **News Momentum** | 20% | Average Moneris-relevance score across news articles fetched this scan |
+| **Feature Velocity** | 15% | Average customer impact score of detected website changes |
+| **SMB Relevance** | 20% | Static rating of how directly each competitor targets Moneris's SMB core market |
+| **Social Activity** | 15% | Competitor LinkedIn/YouTube activity and tone shift |
+| **Offers Aggressiveness** | 10% | Aggressiveness of detected promotions and offers |
+
+Weights live in `THREAT_WEIGHTS` in `config.py` and must sum to 1.0 (enforced by a test).
 
 A score of **7–10** signals a competitor making aggressive moves worth immediate attention. **4–6** is watch-list territory. **1–3** indicates low activity or positive differentiation for Moneris.
 
@@ -124,6 +128,17 @@ streamlit run app.py
 ```
 
 The app seeds historical event data automatically on first run. Click **Run Full Scan** in the sidebar to populate live data.
+
+---
+
+## Tests
+
+```bash
+pip install pytest
+pytest -q
+```
+
+Tests cover pure logic only (news dedup, HTML extraction, retry behaviour, config invariants) and need no API keys or network.
 
 ---
 

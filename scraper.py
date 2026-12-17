@@ -11,6 +11,7 @@ import re
 import requests
 from bs4 import BeautifulSoup
 
+from http_utils import get_with_retry
 from config import (
     FEATURE_TEXT_MAX_LEN,
     FEATURE_TEXT_MIN_LEN,
@@ -34,7 +35,7 @@ def fetch_page(url: str) -> str:
         "Accept-Language": "en-US,en;q=0.9",
     }
     try:
-        response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+        response = get_with_retry(url, headers=headers, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
     except requests.RequestException as exc:
         raise ScrapeError(f"Failed to fetch {url}: {exc}") from exc
