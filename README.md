@@ -131,6 +131,12 @@ The app seeds historical event data automatically on first run. Click **Run Full
 
 ---
 
+## Scheduled Scans
+
+`.github/workflows/weekly-scan.yml` runs `python run_scan_cli.py` every Monday (and on demand via *Run workflow*). Add `ANTHROPIC_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` as repository secrets to enable it; the same workflow runs the test suite on every run. The sidebar also has an **Export data (CSV)** panel for website changes, product insights, offers and news.
+
+---
+
 ## Tests
 
 ```bash
@@ -152,6 +158,9 @@ moneris-competitive-intelligence/
 ├── database.py                   # Supabase persistence layer
 ├── scraper.py                    # Website scraper (requests + BeautifulSoup)
 ├── play_reviews.py               # Google Play Store review fetcher
+├── run_scan_cli.py               # Headless scan entry point (cron / CI)
+├── export_utils.py               # CSV export helpers
+├── http_utils.py                 # GET with retry/backoff
 ├── news_client.py                # Google News RSS client
 ├── social_client.py              # LinkedIn (Google News proxy) + YouTube RSS client
 ├── seed_data.py                  # Historical event and website changes seed data

@@ -86,3 +86,17 @@ def test_retry_gives_up_after_max_attempts(monkeypatch):
     monkeypatch.setattr(http_utils.requests, "get", boom)
     with pytest.raises(requests.ConnectionError):
         http_utils.get_with_retry("http://x", sleep=lambda s: None)
+
+
+def test_rows_to_csv_union_columns_and_none():
+    import export_utils
+    out = export_utils.rows_to_csv([{"a": 1, "b": None}, {"a": 2, "c": "x,y"}]).decode("utf-8-sig")
+    lines = out.strip().splitlines()
+    assert lines[0] == "a,b,c"
+    assert lines[1] == "1,,"
+    assert lines[2] == '2,,"x,y"'
+
+
+def test_rows_to_csv_empty():
+    import export_utils
+    assert export_utils.rows_to_csv([]) == b"\xef\xbb\xbf"
