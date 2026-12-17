@@ -133,6 +133,8 @@ The app seeds historical event data automatically on first run. Click **Run Full
 
 ## Scheduled Scans
 
+Competitors are scanned concurrently (`SCAN_MAX_WORKERS` in `scanner.py`, default 4); progress messages are tagged `[Competitor]` and delivered on the calling thread so the Streamlit live log keeps working.
+
 `.github/workflows/weekly-scan.yml` runs `python run_scan_cli.py` every Monday (and on demand via *Run workflow*). Add `ANTHROPIC_API_KEY`, `SUPABASE_URL` and `SUPABASE_KEY` as repository secrets to enable it; the same workflow runs the test suite on every run. The sidebar also has an **Export data (CSV)** panel for website changes, product insights, offers and news.
 
 ---

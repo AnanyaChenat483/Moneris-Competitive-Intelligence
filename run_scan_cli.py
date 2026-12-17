@@ -29,8 +29,10 @@ def build_summary(result: dict) -> str:
 
 
 def exit_code_for(result: dict) -> int:
-    """2 if every competitor raised at least one warning, else 0."""
+    """2 if nothing was scanned or every competitor raised a warning, else 0."""
     scanned = result["competitors_scanned"]
+    if scanned == 0:
+        return 2
     failed = {e.split(":", 1)[0] for e in result["errors"] if ":" in e}
     return 2 if scanned and len(failed) >= scanned else 0
 

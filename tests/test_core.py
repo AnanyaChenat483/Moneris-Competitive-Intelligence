@@ -114,6 +114,7 @@ def test_cli_summary_and_exit_code():
                   "errors": [f"{n}: website scan failed (x)" for n in names]}
     assert run_scan_cli.exit_code_for(total_fail) == 2
     assert "### Warnings" in run_scan_cli.build_summary(total_fail)
+    assert run_scan_cli.exit_code_for(dict(ok, competitors_scanned=0)) == 2
 
 
 def test_client_is_cached_and_configured(monkeypatch):
@@ -123,3 +124,63 @@ def test_client_is_cached_and_configured(monkeypatch):
     c1 = analyzer.get_client()
     assert analyzer.get_client() is c1
     assert c1.max_retries == 4
+
+
+def _stub_scan(monkeypatch, scanner, crash_on=None, delay=0.0):
+    import threading, time
+    state = {"threads": set(), "active": 0, "peak": 0, "lock": threading.Lock()}
+
+    def fake_competitor(competitor, prior_scores, report):
+        with state["lock"]:
+            state["threads"].add(threading.current_thread().name)
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        try:
+            time.sleep(delay)
+            if competitor == crash_on:
+                raise RuntimeError("boom")
+            report(f"  hello from {competitor}")
+            return ({"website_changes": [{}], "sentiment": {}, "news": [{}, {}], "threat_score": 5.0}, [])
+        finally:
+            with state["lock"]:
+                state["active"] -= 1
+
+    monkeypatch.setattr(scanner.database, "init_db", lambda: None)
+    monkeypatch.setattr(scanner.database, "start_scan", lambda: 1)
+    monkeypatch.setattr(scanner.database, "finish_scan", lambda *a, **k: None)
+    monkeypatch.setattr(scanner.database, "get_latest_threat_scores", lambda: {})
+    monkeypatch.setattr(scanner, "_scan_competitor", fake_competitor)
+    monkeypatch.setattr(scanner, "_build_comparison_context", lambda r: "")
+    monkeypatch.setattr(scanner, "generate_comparison_card",
+                        lambda c, ctx: {"comparison": {}, "top_threats": [], "top_advantages": []})
+    monkeypatch.setattr(scanner.database, "insert_comparison_card", lambda *a, **k: None)
+    return state
+
+
+def test_run_scan_is_parallel_bounded_and_callback_on_caller_thread(monkeypatch):
+    import threading
+    pytest.importorskip("anthropic")
+    import scanner
+    state = _stub_scan(monkeypatch, scanner, delay=0.1)
+    callback_threads, msgs = set(), []
+
+    def cb(m):
+        callback_threads.add(threading.current_thread())
+        msgs.append(m)
+
+    result = scanner.run_scan(progress_callback=cb)
+    assert result["competitors_scanned"] == len(config.COMPETITORS)
+    assert result["website_changes_found"] == len(config.COMPETITORS)
+    assert result["news_articles_found"] == 2 * len(config.COMPETITORS)
+    assert 1 < state["peak"] <= scanner.SCAN_MAX_WORKERS
+    assert callback_threads == {threading.current_thread()}
+    assert any(m.startswith("[Stripe]") for m in msgs)
+
+
+def test_run_scan_survives_one_competitor_crashing(monkeypatch):
+    pytest.importorskip("anthropic")
+    import scanner
+    _stub_scan(monkeypatch, scanner, crash_on="Square")
+    result = scanner.run_scan()
+    assert result["competitors_scanned"] == len(config.COMPETITORS) - 1
+    assert any(e.startswith("Square: scan crashed") for e in result["errors"])
